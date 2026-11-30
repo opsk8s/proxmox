@@ -206,7 +206,7 @@ variable "llm_cpu_cores" {
 
 variable "llm_memory_mb" {
   type    = number
-  default = 32768
+  default = 65536
 }
 
 variable "jenkins_cpu_cores" {

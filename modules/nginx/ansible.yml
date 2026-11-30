@@ -9,8 +9,6 @@
 #   app.langflow.lan                   -> langflow:7860 (visual agent/flow builder)
 #   ui-agent.llm.lan                   -> llm:8001
 #   code-swarm-agent.llm.lan           -> llm:8002
-#   code-smith-agent.llm.lan           -> llm:8003
-#   code-assistent.llm.lan             -> llm:8004
 #   deepseek.llm.lan                   -> api.deepseek.com (TLS upstream, body capture)
 #   app.taiga.lan                      -> taiga:8000/8003/8080/8888 (per-location)
 #
@@ -87,8 +85,6 @@
       - app.langflow.lan
       - ui-agent.llm.lan
       - code-swarm-agent.llm.lan
-      - code-smith-agent.llm.lan
-      - code-assistent.llm.lan
       - stt.llm.lan
       - stt-de.llm.lan
       - tts.llm.lan
