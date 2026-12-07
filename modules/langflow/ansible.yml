@@ -10,8 +10,13 @@
 # OpenAI-compatible (llama.cpp) and DeepSeek endpoints plus the Qdrant
 # vector store are pre-wired as Langflow global variables. Opt-in provider
 # bundles (docs.langflow.org/components-bundle-components) are installed
-# into the same venv as lfx-bundles extras: qdrant, langchain and elastic
-# (ollama ships in the base install).
+# into the same venv as lfx-bundles extras: qdrant, elastic, chroma,
+# cloudflare, mistral, sambanova and unstructured (ollama ships in the base
+# install). There is no "langchain" bundle extra — the LangChain components
+# ship in lfx core (lfx/components/langchain_utilities/) and their client
+# libraries are requested by name alongside the engine. LangGraph needs no
+# extra either: the Agent component is LangGraph-based and ships in lfx core,
+# on top of the langgraph package named in the install commands below.
 - name: Install and configure Langflow (pip package)
   hosts: langflow
   become: true
@@ -238,53 +243,118 @@
     # extension (2026-09-18: shim 3.3.6 + binary 3.3.5 crashed DB init with
     # `wait_c() got an unexpected keyword argument 'timeout'`). Requesting
     # the pair keeps fresh and upgraded venvs in lockstep.
+    #
+    # The LangChain libraries are named explicitly even though the engine
+    # already guarantees most of them: langflow-base pins langchain~=1.3.0,
+    # langchain-community~=0.4.1 and langchain-core<2.0.0,>=1.3.3 as core
+    # dependencies, langchain-openai arrives through lfx-openai /
+    # lfx-openai-compatible, and langgraph comes in via langchain 1.x.
+    # Naming them keeps the LangChain bundle's components importable if an
+    # upstream reshuffle ever drops one of those links, and costs nothing:
+    # uv resolves the whole set jointly, so a named package can never be
+    # pulled past what langflow-base allows. Verified 2026-12-07 on the
+    # running VM (langflow/lfx 1.13.5): all four import and every
+    # lfx/components/langchain_utilities module loads.
+    #
+    # langgraph is named explicitly for a heavier reason than the other
+    # three: Langflow's Agent component is LangGraph-based —
+    # lfx/components/models_and_agents/agent.py imports langgraph.types, and
+    # the agent_helpers/ tool-approval and job-checkpoint savers build on
+    # langgraph.checkpoint — so a langgraph that disappears or restructures
+    # takes the editor's main agent component down with it. langgraph 1.2.x
+    # (plus langgraph-checkpoint, langgraph-prebuilt and langgraph-sdk)
+    # arrives transitively through langchain 1.x; naming it keeps that link
+    # explicit. There is no extra to install instead: lfx-bundles 1.1.26 has
+    # no "langgraph" extra (its only lang* bundles are langwatch and
+    # scrapegraph), and neither langflow nor langflow-base declares one.
     - name: Install langflow
       ansible.builtin.command:
         cmd: >-
           {{ uv_bin }} pip install --python {{ langflow_venv }}/bin/python
           'langflow[postgresql,opensearch]' psycopg psycopg-binary
+          langchain langchain-community langchain-openai langgraph
       become: true
       become_user: langflow
       when: langflow_installed is failed
 
-    # Re-deploy on an existing VM (make deploy-langflow / after_update): uv
-    # prints "Audited N packages" when nothing new is available, so the task
-    # stays idempotent and only reports changed on a real upgrade.
+    # Re-deploy on an existing VM (make deploy-langflow / after_update): on a
+    # no-op uv 0.13.9 prints "Resolved N packages" followed by "Checked N
+    # packages" and nothing else, while a real upgrade adds Prepared /
+    # Uninstalled / Installed lines. "Changed" is therefore keyed on those.
+    # (It used to look for an "Audited N packages" marker, which this uv never
+    # prints — so the clause reported changed on every run and, via the
+    # "Restart Langflow after upgrade" task below, restarted the service a
+    # second time on every deploy on top of the deliberate config restart.)
     - name: Upgrade langflow
       ansible.builtin.command:
         cmd: >-
           {{ uv_bin }} pip install --upgrade --python {{ langflow_venv }}/bin/python
           'langflow[postgresql,opensearch]' psycopg psycopg-binary
+          langchain langchain-community langchain-openai langgraph
       become: true
       become_user: langflow
       when: langflow_installed is succeeded
       register: langflow_upgrade
-      changed_when: "'Audited' not in langflow_upgrade.stdout"
+      changed_when: >-
+        'Installed' in langflow_upgrade.stdout
+        or 'Uninstalled' in langflow_upgrade.stdout
 
     # Provider bundles (docs.langflow.org/components-bundle-components):
     # opt-in extras of the lfx-bundles metapackage, installed into the same
     # venv as the engine — lfx discovers them at startup, so the restart
     # below picks them up. Requested set: qdrant and elastic (the elastic
     # bundle carries the Elasticsearch + OpenSearch vector stores for the
-    # ELK VM; there is no "langchain" extra — langchain-community is a core
-    # langflow dependency). Ollama needs no extra — its components ship in
-    # the base langflow install. The torch-dependent bundles
-    # (lfx-bundles[all]) are deliberately excluded: no GPU on this VM and
-    # all inference runs on the LLM VM.
+    # ELK VM) plus chroma, cloudflare, mistral, sambanova and unstructured —
+    # those five were the only ones still logging "Extension optional
+    # dependency missing" at startup. There is no "langchain" extra at any
+    # lfx-bundles version (the docs page carries generic boilerplate saying
+    # otherwise); the LangChain bundle ships in lfx core, and ollama needs no
+    # extra either — its components and langchain-ollama are in the base
+    # install. The torch-dependent bundles (lfx-bundles[all]) are
+    # deliberately excluded: no GPU on this VM and all inference runs on the
+    # LLM VM.
     #
-    # Pinned to 1.1.26: lfx-bundles 1.1.27 (2026-09-19) declares
-    # Requires-Dist lfx>=1.13.0.dev0 — the 1.13 *pre-release* line — while
-    # the newest stable langflow (1.12.2) is built against the lfx 1.12.x
-    # line. An unpinned --upgrade would silently bump the venv to a
-    # pre-release lfx/langflow-sdk half-release and break the running app.
-    # Re-check when langflow ships a stable 1.13.
-    - name: Install the opt-in provider bundles (qdrant, elastic)
+    # Pinned to 1.1.26, and the pin is still load-bearing: lfx-bundles 1.3.x
+    # (current 1.3.17) declares Requires-Dist lfx>=1.14.0.dev0 — a
+    # *pre-release* line, the newest stable lfx being 1.13.5 — so an
+    # unpinned --upgrade would pull a pre-release lfx/langflow-sdk
+    # half-release and break the running app. The 1.2.x line is compatible
+    # with a stable lfx 1.13 (1.2.13 wants lfx>=1.13.0.dev21), but 1.1.26 is
+    # what the running VM is on; revisit the pin together with a langflow
+    # upgrade, not before.
+    #
+    # Deliberately WITHOUT --upgrade (found 2026-12-07 by measuring it):
+    # --upgrade makes uv re-resolve the whole bundle tree and bump every
+    # shared library past langflow-base's pins, so this task and the
+    # "Upgrade langflow" task above fight over the same 11 packages on every
+    # single run — the bundles task raises them (ag-ui-protocol 0.1.18->1.0.0,
+    # cryptography 50.0.2->51.0.1, gunicorn 26.2.0->27.0.1, httpx
+    # 0.28.1->0.29.0, huggingface-hub 1.33.0->2.6.0, kubernetes 32.0.1->
+    # 37.0.3, onnxruntime 1.23.2->1.32.0, python-dateutil 2.9.0->4.0.0,
+    # tenacity 9.1.4->9.2.1, typer 0.27.3->0.29.3, websockets 15.0.1->17.4),
+    # the upgrade task lowers them straight back, both report changed,
+    # langflow is restarted twice, and the run ends on 16 `uv pip check`
+    # incompatibilities instead of none. Measured from a pinned venv: even
+    # `lfx-bundles[qdrant]` alone bumps 9 of them, so this is the --upgrade
+    # flag and the bundle tree's reach into langflow-base's dependencies, not
+    # any one extra (chroma adds 2, mistral 1). Without the flag uv still
+    # installs whatever a requirement is missing or too old for — it just
+    # stops overriding versions that already satisfy the pins. Verified
+    # 2026-12-07: with one bundle client uninstalled the task re-resolves the
+    # tree and reinstalls exactly that package at its pinned version, and
+    # with nothing missing it is a no-op printing "Checked 1 package".
+    # "Changed" is keyed on Installed/Uninstalled for the same reason as the
+    # upgrade task above — the "Audited" marker uv never prints would report
+    # changed on every run.
+    - name: Install the opt-in provider bundles
       ansible.builtin.command:
-        cmd: "{{ uv_bin }} pip install --upgrade --python {{ langflow_venv }}/bin/python 'lfx-bundles[qdrant,elastic]==1.1.26'"
+        cmd: "{{ uv_bin }} pip install --python {{ langflow_venv }}/bin/python 'lfx-bundles[qdrant,elastic,chroma,cloudflare,mistral,sambanova,unstructured]==1.1.26'"
       become: true
       become_user: langflow
       register: langflow_bundles
-      changed_when: "'Audited' not in langflow_bundles.stdout"
+      changed_when: >-
+        'Installed' in langflow_bundles.stdout
+        or 'Uninstalled' in langflow_bundles.stdout
 
     # lfx-bundles is ONE package (site-packages/lfx_bundles/<bundle>/);
     # every bundle's modules are gated on their third-party client being
@@ -292,15 +362,60 @@
     # an "Extension optional dependency missing" warning at startup rather
     # than a hard failure. So the packages that actually switch a bundle on
     # are its client libraries; verify those import in the venv's python
-    # (qdrant -> qdrant-client, elastic -> elasticsearch + opensearch-py;
-    # langchain-community is a core langflow dependency, and ollama's
-    # components ship in the base install via langchain-ollama).
+    # (qdrant -> qdrant-client, elastic -> elasticsearch + opensearch-py,
+    # chroma -> langchain-chroma + chromadb, cloudflare -> langchain-cloudflare,
+    # mistral -> langchain-mistralai, sambanova -> langchain-sambanova,
+    # unstructured -> langchain-unstructured).
     - name: Verify the bundle client libraries import in the venv
       ansible.builtin.shell: >
         {{ langflow_venv }}/bin/python -c
         "import importlib;
         [importlib.import_module(n)
-         for n in ('qdrant_client','elasticsearch','opensearchpy','langchain_community')]"
+         for n in ('qdrant_client','elasticsearch','opensearchpy',
+                   'langchain_chroma','langchain_cloudflare',
+                   'langchain_mistralai','langchain_sambanova',
+                   'langchain_unstructured','chromadb')]"
+      args:
+        executable: /bin/bash
+      changed_when: false
+      become: true
+      become_user: langflow
+
+    # The LangChain bundle is not an lfx-bundles extra (none exists at any
+    # version): its components live in lfx core under
+    # lfx/components/langchain_utilities/ and are registered by lfx's own
+    # loader, so they need no bundle install — only the client libraries
+    # requested with the engine above. LangGraph is the same story: the
+    # Agent component ships in lfx core (models_and_agents/), so what has to
+    # be proven is that langgraph itself is intact and that the components
+    # built on it load. A bare `import langgraph` is not enough — lfx reaches
+    # into langgraph.types and langgraph.checkpoint.base, and a future
+    # langgraph major could move both while the top-level module still
+    # imports. Assert those four libraries plus the langgraph submodules,
+    # then the Agent component and its two helpers, then one module per
+    # documented LangChain component, so a broken import fails the play
+    # instead of leaving an empty or half-populated bundle in the editor.
+    # One flat tuple of dotted names: a folded scalar keeps the line breaks
+    # of the more-indented continuation lines, so a "+ [...]" on its own
+    # line would land outside any bracket and fail to parse.
+    - name: Verify the LangChain/LangGraph libraries and components import
+      ansible.builtin.shell: >
+        {{ langflow_venv }}/bin/python -c
+        "import importlib;
+        [importlib.import_module(n)
+         for n in ('langchain','langchain_community','langchain_openai',
+                   'langgraph','langgraph.types','langgraph.checkpoint.base',
+                   'lfx.components.models_and_agents.agent',
+                   'lfx.components.models_and_agents.agent_helpers.tool_approval',
+                   'lfx.components.models_and_agents.agent_helpers.job_checkpoint_saver',
+                   'lfx.components.langchain_utilities.csv_agent',
+                   'lfx.components.langchain_utilities.tool_calling',
+                   'lfx.components.langchain_utilities.openapi',
+                   'lfx.components.langchain_utilities.sql_database',
+                   'lfx.components.langchain_utilities.retrieval_qa',
+                   'lfx.components.langchain_utilities.runnable_executor',
+                   'lfx.components.langchain_utilities.character',
+                   'lfx.components.langchain_utilities.language_recursive')]"
       args:
         executable: /bin/bash
       changed_when: false
@@ -331,9 +446,18 @@
     # (openssl rand -hex 32) decodes to 48 bytes and therefore failed every
     # credential save with "Fernet key must be 32 url-safe base64-encoded
     # bytes" — surfaced in the UI as "Error saving DB Provider".
+    #
+    # Both invocations below run as root (the key file is root:root 0600 in a
+    # root:langflow 0750 directory, which langflow cannot write) and pass -B
+    # so the venv CPython writes no bytecode: without it the root-run import
+    # of cryptography.fernet leaves root-owned __pycache__ inside
+    # site-packages/cryptography, and uv — which runs as langflow — then fails
+    # with "failed to remove directory ...: Permission denied (os error 13)"
+    # whenever a re-resolve wants to replace that package (hit 2026-12-07 on
+    # the VM, leftovers from 2026-11-19).
     - name: Check whether the stored secret key is a valid Fernet key
       ansible.builtin.shell: >
-        {{ langflow_venv }}/bin/python -c "import base64,sys;
+        {{ langflow_venv }}/bin/python -B -c "import base64,sys;
         sys.exit(0 if len(base64.urlsafe_b64decode(open('{{ langflow_secret_key_file }}').read().strip())) == 32 else 1)"
       args:
         executable: /bin/bash
@@ -343,7 +467,7 @@
 
     - name: Generate the Langflow secret key (first run, or when the stored one is invalid)
       ansible.builtin.shell: >
-        {{ langflow_venv }}/bin/python -c "from cryptography.fernet import Fernet;
+        {{ langflow_venv }}/bin/python -B -c "from cryptography.fernet import Fernet;
         print(Fernet.generate_key().decode())" > {{ langflow_secret_key_file }}
       when: langflow_secret_key_valid.rc != 0
 
@@ -494,15 +618,15 @@
     # missing"), so a requested bundle that failed to load leaves a trace
     # in the journal; a clean startup contains none of them. The patterns
     # are anchored on the requested bundles' names and client modules —
-    # other bundles legitimately missing their optional clients (apify,
-    # cloudflare, ...) must not trigger this. The window covers the
-    # restarts this play performed.
+    # bundles that are deliberately not installed (apify, glean, tavily,
+    # ...) legitimately warn about their missing clients and must not
+    # trigger this. The window covers the restarts this play performed.
     - name: Fail if the server log shows a load error for a requested bundle
       ansible.builtin.shell: |
         set -euo pipefail
         journalctl -u langflow --no-pager --since=-15min
           | grep -E "Extension (load error|optional dependency missing)"
-          | grep -E "bundle='(qdrant|elastic|langchain|ollama)'|module='(qdrant_client|elasticsearch|opensearchpy|langchain_community)'|lfx_bundles/(qdrant|elastic|langchain|ollama)/|lfx_ollama/|No module named '(qdrant_client|elasticsearch|opensearchpy|langchain_community|ollama)'"
+          | grep -E "bundle='(qdrant|elastic|chroma|cloudflare|mistral|sambanova|unstructured|langchain|ollama)'|module='(qdrant_client|elasticsearch|opensearchpy|langchain_community|langchain_chroma|langchain_cloudflare|langchain_mistralai|langchain_sambanova|langchain_unstructured)'|lfx_bundles/(qdrant|elastic|chroma|cloudflare|mistral|sambanova|unstructured|langchain|ollama)/|lfx_ollama/|No module named '(qdrant_client|elasticsearch|opensearchpy|langchain_community|langchain_chroma|langchain_cloudflare|langchain_mistralai|langchain_sambanova|langchain_unstructured|ollama)'"
       register: langflow_bundle_load_errors
       failed_when: langflow_bundle_load_errors.rc == 0
       changed_when: false

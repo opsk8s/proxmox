@@ -333,36 +333,36 @@
 #        creates: /mnt/models/Qwen3.8-27B-UD-Q8_K_XL.gguf
 #      become: true
 #      become_user: llm
-#
-#    - name: Download Qwen3.8-Flash Q4 model via wget (all chunks)
-#      ansible.builtin.shell: |
-#        set -euo pipefail
-#
-#        BASE="https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS"
-#        DIR="/mnt/models"
-#
-#        for i in 1 2 3; do
-#          PART=$(printf '%05d' "$i")
-#          OUTPUT_FILE="${DIR}/Qwen3.8-Flash-Next-UD-IQ4_XS-${PART}-of-00003.gguf"
-#
-#          # Idempotency: skip chunks that already exist
-#          if [ -f "${OUTPUT_FILE}" ]; then
-#            echo "exists, skipping: ${OUTPUT_FILE}"
-#            continue
-#          fi
-#
-#          echo "downloading: ${OUTPUT_FILE}"
-#          wget --header="Authorization: Bearer {{ hf_token_result.stdout }}" \
-#               -O "${OUTPUT_FILE}" \
-#               "${BASE}-${PART}-of-00003.gguf"
-#        done
-#
-#        /home/llm/llama.cpp/build-cuda/bin/llama-gguf-split --merge /mnt/models/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf /mnt/models/Qwen3.8-Flash-Next-UD-IQ4_XS.gguf
-#      args:
-#        executable: /bin/bash
-#        creates: /mnt/models/Qwen3.8-Flash-Next-UD-IQ4_XS.gguf
-#      become: true
-#      become_user: llm
+
+    - name: Download Qwen4-35B-A3B Q4 model via wget (all chunks)
+      ansible.builtin.shell: |
+        set -euo pipefail
+
+        BASE="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL"
+        DIR="/mnt/models"
+
+        for i in 1 2; do
+          PART=$(printf '%05d' "$i")
+          OUTPUT_FILE="${DIR}/Qwen4-35B-A3B-UD-Q4_K_XL-${PART}-of-00002.gguf"
+
+          # Idempotency: skip chunks that already exist
+          if [ -f "${OUTPUT_FILE}" ]; then
+            echo "exists, skipping: ${OUTPUT_FILE}"
+            continue
+          fi
+
+          echo "downloading: ${OUTPUT_FILE}"
+          wget --header="Authorization: Bearer {{ hf_token_result.stdout }}" \
+               -O "${OUTPUT_FILE}" \
+               "${BASE}-${PART}-of-00002.gguf"
+        done
+
+        /home/llm/llama.cpp/build-cuda/bin/llama-gguf-split --merge /mnt/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf /mnt/models/Qwen4-35B-A3B-UD-Q4_K_XL.gguf
+      args:
+        executable: /bin/bash
+        creates: /mnt/models/Qwen4-35B-A3B-UD-Q4_K_XL.gguf
+      become: true
+      become_user: llm
 #
     - name: Download Qwen3.8 Flash MTP
       ansible.builtin.shell: |
@@ -401,6 +401,26 @@
         executable: /bin/bash
         # Idempotency: Only run if the file does NOT exist
         creates: /mnt/models/Qwen3.8-27B-UD-mmproj-BF16.gguf
+      become: true
+      become_user: llm
+
+    - name: Download Qwen4 35B-A3B Vision model via wget
+      ansible.builtin.shell: |
+        # Ensure target directory exists
+        mkdir -p /mnt/models
+
+        # Define the direct URL for the specific GGUF file
+        MODEL_URL="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-BF16.gguf"
+        OUTPUT_FILE="/mnt/models/Qwen4-35B-A3B-GGUF-mmproj-BF16.gguf"
+
+        # Download using wget with Authorization header
+        wget --header="Authorization: Bearer {{ hf_token_result.stdout }}" \
+             -O "${OUTPUT_FILE}" \
+             "${MODEL_URL}"
+      args:
+        executable: /bin/bash
+        # Idempotency: Only run if the file does NOT exist
+        creates: /mnt/models/Qwen4-35B-A3B-GGUF-mmproj-BF16.gguf
       become: true
       become_user: llm
 
@@ -525,15 +545,14 @@
           Group=llm
           WorkingDirectory=/home/llm
           Environment=HOME=/home/llm
-          ExecStart=/home/llm/scripts/start-server.sh {{ item.api }} {{ item.port }} {{ item.context }} {{ item.device }} {{ item.model }} {{ item.quant }} {{ item.temp }} {{ item.draft }} -np 1
+          ExecStart=/home/llm/scripts/start-server.sh {{ item.api }} {{ item.port }} {{ item.context }} {{ item.device }} {{ item.model }} {{ item.quant }} {{ item.temp }} {{ item.draft }} -np 2 --tensor-split 50,50
           Restart=on-failure
           RestartSec=10
 
           [Install]
           WantedBy=multi-user.target
       loop:
-        - { port: 8001, device: 0, api: cuda, context: 131072, model: Qwen3.8-27B, quant: Q4, temp: instruct, draft: mtp-vision }
-        - { port: 8002, device: 1, api: cuda, context: 131072, model: Qwen3.8-27B, quant: Q4, temp: thinking, draft: mtp-vision }
+        - { port: 8001, device: '0,1', api: cuda, context: 800000, model: Qwen4-35B-A3B, quant: Q4, temp: thinking, draft: mtp-vision }
 
     - name: Stop and disable obsolete llama-server units
       ansible.builtin.systemd:
@@ -541,13 +560,13 @@
         state: stopped
         enabled: false
       failed_when: false
-      loop: [8003, 8004]
+      loop: [8002, 8003, 8004]
 
     - name: Remove obsolete llama-server unit files
       ansible.builtin.file:
         path: "/etc/systemd/system/llama-server-{{ item }}.service"
         state: absent
-      loop: [8003, 8004]
+      loop: [8002, 8003, 8004]
 
     - name: Reload systemd after removing obsolete units
       ansible.builtin.systemd:
@@ -560,14 +579,13 @@
         enabled: true
       loop:
         - { port: 8001 }
-        - { port: 8002 }
 
     - name: Wait for llama-server port to come up
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ item }}"
         timeout: 900
-      loop: [8001, 8002]
+      loop: [8001]
 
     - name: Verify the server answers /health
       ansible.builtin.uri:
@@ -579,7 +597,7 @@
       retries: 30
       delay: 10
       changed_when: false
-      loop: [8001, 8002]
+      loop: [8001]
 
     # ===== Embedding server (RAG: Open WebUI -> Qdrant) =====
     # OpenAI-compatible /v1/embeddings on :8005; Open WebUI runs every
