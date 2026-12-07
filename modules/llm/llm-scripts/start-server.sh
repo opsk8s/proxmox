@@ -14,7 +14,7 @@ QUANT=${6:-"Q8"}
 TEMPERATURE=${7:-"thinking"}
 MTP=${8:-"mtp-vision"}
 EXTRA_ARGS=("${@:9}")
-SPLIT_MODE="layer"
+SPLIT_MODE="tensor"
 
 # Derive MODEL_QUANT and KV_CACHE_TYPE from the QUANT selector
 case "$QUANT" in

@@ -4,20 +4,18 @@
   become: true
   gather_facts: false
   vars:
-    # Kokoro TTS runs on CUDA torch. Kokoro-FastAPI has no GPU-index setting
-    # (device is just "cuda" or "cpu"), so the card is chosen by restricting
-    # what the process can see (CUDA_VISIBLE_DEVICES).
-    # NOTE: 2x RTX 3090 (24GB each). GPU 0 runs the chat server; GPU 1 is
-    # reserved for whisper, Kokoro and the embedding server.
-    kokoro_gpu: "1"
+    # NOTE: 2x RTX 3090 (24GB each). GPU 0 runs the chat server on 8001,
+    # GPU 1 the chat server on 8002. The embedding server, STT (whisper.cpp)
+    # and TTS (Kokoro) run on CPU, so they never compete with the LLMs for
+    # VRAM.
     # Dedicated embedding server for RAG (Open WebUI -> Qdrant). It is a
     # separate instance because --embedding RESTRICTS a llama-server to the
     # embedding use case, so it cannot be folded into the 8001 chat server. --pooling is deliberately left unset: the GGUF carries
     # qwen3.pooling_type = 3 (LAST, the pooling Qwen3-Embedding expects) and
     # llama.cpp uses the model default when the flag is absent. Output is
-    # 1024-dim (qwen3.embedding_length). CUDA device 1 hosts whisper + Kokoro;
-    # the embedding model is tiny (~0.6B) and shares that card.
-    embed_gpu: "1"
+    # 1024-dim (qwen3.embedding_length). The model is tiny (~0.6B) and runs
+    # on CPU in its own build-cpu binary, keeping both GPUs for chat.
+    embed_threads: 8
 
     # NVIDIA/CUDA stack pins — verify these are current before applying.
     nvidia_driver: "nvidia-driver-580-open"
@@ -25,8 +23,6 @@
     # ubuntu2604's NVIDIA repo has no 13.0 build; its oldest is 13.3.
     cuda_toolkit: "cuda-toolkit-13-3"
     cuda_keyring_url: "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/cuda-keyring_1.1-1_all.deb"
-    torch_cuda_index: "https://download.pytorch.org/whl/cu130"
-    torch_cuda_version: "2.12.0+cu130"
     embed_port: 8005
     embed_alias: Qwen3-Embedding-0.6B
     embed_model: /mnt/models/Qwen3-Embedding-0.6B-Q8_0.gguf
@@ -239,6 +235,18 @@
       become: true
       become_user: llm
 
+    # CPU-only build for the embedding server: it must not touch the GPUs,
+    # which are reserved for the chat shards.
+    - name: Build llama.cpp using the CPU build script
+      ansible.builtin.shell: |
+        source /home/llm/.bashrc
+        /home/llm/scripts/build-llama-cpu.sh
+      args:
+        executable: /bin/bash
+        creates: /home/llm/llama.cpp/build-cpu/bin/llama-server
+      become: true
+      become_user: llm
+
 #    - name: Build vllm using python 3.14
 #      ansible.builtin.shell: |
 #        # Explicitly load the CUDA environment variables we added earlier
@@ -325,36 +333,36 @@
 #        creates: /mnt/models/Qwen3.8-27B-UD-Q8_K_XL.gguf
 #      become: true
 #      become_user: llm
-#
-#    - name: Download Qwen3.8-Flash Q4 model via wget (all chunks)
-#      ansible.builtin.shell: |
-#        set -euo pipefail
-#
-#        BASE="https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/main/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS"
-#        DIR="/mnt/models"
-#
-#        for i in 1 2 3; do
-#          PART=$(printf '%05d' "$i")
-#          OUTPUT_FILE="${DIR}/Qwen3.8-Flash-Next-UD-IQ4_XS-${PART}-of-00003.gguf"
-#
-#          # Idempotency: skip chunks that already exist
-#          if [ -f "${OUTPUT_FILE}" ]; then
-#            echo "exists, skipping: ${OUTPUT_FILE}"
-#            continue
-#          fi
-#
-#          echo "downloading: ${OUTPUT_FILE}"
-#          wget --header="Authorization: Bearer {{ hf_token_result.stdout }}" \
-#               -O "${OUTPUT_FILE}" \
-#               "${BASE}-${PART}-of-00003.gguf"
-#        done
-#
-#        /home/llm/llama.cpp/build-cuda/bin/llama-gguf-split --merge /mnt/models/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf /mnt/models/Qwen3.8-Flash-Next-UD-IQ4_XS.gguf
-#      args:
-#        executable: /bin/bash
-#        creates: /mnt/models/Qwen3.8-Flash-Next-UD-IQ4_XS.gguf
-#      become: true
-#      become_user: llm
+
+    - name: Download Qwen4-35B-A3B Q4 model via wget (all chunks)
+      ansible.builtin.shell: |
+        set -euo pipefail
+
+        BASE="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL"
+        DIR="/mnt/models"
+
+        for i in 1 2; do
+          PART=$(printf '%05d' "$i")
+          OUTPUT_FILE="${DIR}/Qwen4-35B-A3B-UD-Q4_K_XL-${PART}-of-00002.gguf"
+
+          # Idempotency: skip chunks that already exist
+          if [ -f "${OUTPUT_FILE}" ]; then
+            echo "exists, skipping: ${OUTPUT_FILE}"
+            continue
+          fi
+
+          echo "downloading: ${OUTPUT_FILE}"
+          wget --header="Authorization: Bearer {{ hf_token_result.stdout }}" \
+               -O "${OUTPUT_FILE}" \
+               "${BASE}-${PART}-of-00002.gguf"
+        done
+
+        /home/llm/llama.cpp/build-cuda/bin/llama-gguf-split --merge /mnt/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf /mnt/models/Qwen4-35B-A3B-UD-Q4_K_XL.gguf
+      args:
+        executable: /bin/bash
+        creates: /mnt/models/Qwen4-35B-A3B-UD-Q4_K_XL.gguf
+      become: true
+      become_user: llm
 #
     - name: Download Qwen3.8 Flash MTP
       ansible.builtin.shell: |
@@ -393,6 +401,26 @@
         executable: /bin/bash
         # Idempotency: Only run if the file does NOT exist
         creates: /mnt/models/Qwen3.8-27B-UD-mmproj-BF16.gguf
+      become: true
+      become_user: llm
+
+    - name: Download Qwen4 35B-A3B Vision model via wget
+      ansible.builtin.shell: |
+        # Ensure target directory exists
+        mkdir -p /mnt/models
+
+        # Define the direct URL for the specific GGUF file
+        MODEL_URL="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-BF16.gguf"
+        OUTPUT_FILE="/mnt/models/Qwen4-35B-A3B-GGUF-mmproj-BF16.gguf"
+
+        # Download using wget with Authorization header
+        wget --header="Authorization: Bearer {{ hf_token_result.stdout }}" \
+             -O "${OUTPUT_FILE}" \
+             "${MODEL_URL}"
+      args:
+        executable: /bin/bash
+        # Idempotency: Only run if the file does NOT exist
+        creates: /mnt/models/Qwen4-35B-A3B-GGUF-mmproj-BF16.gguf
       become: true
       become_user: llm
 
@@ -517,14 +545,14 @@
           Group=llm
           WorkingDirectory=/home/llm
           Environment=HOME=/home/llm
-          ExecStart=/home/llm/scripts/start-server.sh {{ item.api }} {{ item.port }} {{ item.context }} {{ item.device }} {{ item.model }} {{ item.quant }} {{ item.temp }} {{ item.draft }} -np 2
+          ExecStart=/home/llm/scripts/start-server.sh {{ item.api }} {{ item.port }} {{ item.context }} {{ item.device }} {{ item.model }} {{ item.quant }} {{ item.temp }} {{ item.draft }} -np 2 --tensor-split 50,50
           Restart=on-failure
           RestartSec=10
 
           [Install]
           WantedBy=multi-user.target
       loop:
-        - { port: 8001, device: 0, api: cuda, context: 131072, model: Qwen3.8-27B, quant: Q4, temp: thinking, draft: mtp-vision }
+        - { port: 8001, device: '0,1', api: cuda, context: 800000, model: Qwen4-35B-A3B, quant: Q4, temp: thinking, draft: mtp-vision }
 
     - name: Stop and disable obsolete llama-server units
       ansible.builtin.systemd:
@@ -592,8 +620,8 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=llama.cpp embedding server (OpenAI-compatible /v1/embeddings, CUDA GPU)
-          After=network-online.target mnt-models.mount nvidia-gpu-profile.service
+          Description=llama.cpp embedding server (OpenAI-compatible /v1/embeddings, CPU)
+          After=network-online.target mnt-models.mount
           Wants=network-online.target
 
           [Service]
@@ -602,14 +630,13 @@
           Group=llm
           WorkingDirectory=/home/llm
           Environment=HOME=/home/llm
-          ExecStart=/home/llm/llama.cpp/build-cuda/bin/llama-server \
+          ExecStart=/home/llm/llama.cpp/build-cpu/bin/llama-server \
             --model {{ embed_model }} \
             --alias {{ embed_alias }} \
             --embedding \
             --host 0.0.0.0 \
             --port {{ embed_port }} \
-            --device CUDA{{ embed_gpu }} \
-            --n-gpu-layers 999 \
+            --threads {{ embed_threads }} \
             --ctx-size 8192 \
             --batch-size 2048 \
             --ubatch-size 2048 \
@@ -664,7 +691,7 @@
           /v1/embeddings answered but returned no usable vector
           ({{ embed_probe.json.data[0].embedding | default([]) | length }} dims)
 
-    # ===== Voice mode: whisper.cpp STT (CUDA) + Kokoro TTS (CUDA) =====
+    # ===== Voice mode: whisper.cpp STT (CPU) + Kokoro TTS (CPU) =====
     # Open WebUI talks to these as OpenAI-compatible audio endpoints:
     #   STT -> http://<llm_ip>:8085/v1/audio/transcriptions (whisper-server, English)
     #        http://<llm_ip>:8089/v1/audio/transcriptions (whisper-server, German)
@@ -692,19 +719,19 @@
       become: true
       become_user: llm
 
-    - name: Build whisper.cpp with CUDA (whisper-server)
+    # CPU-only build: STT must not touch the GPUs (they are reserved for the
+    # chat and embedding servers). GGML_CUDA is off by default, so no CUDA
+    # toolkit or sm_86 architecture flag is needed.
+    - name: Build whisper.cpp for CPU (whisper-server)
       ansible.builtin.shell: |
         set -euo pipefail
-        rm -rf build-cuda
-        cmake -B build-cuda -DGGML_CUDA=ON -DWHISPER_BUILD_SERVER=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES="86"
-        cmake --build build-cuda --config Release -j$(nproc)
+        rm -rf build-cpu
+        cmake -B build-cpu -DWHISPER_BUILD_SERVER=ON -DCMAKE_BUILD_TYPE=Release
+        cmake --build build-cpu --config Release -j$(nproc)
       args:
         chdir: /home/llm/whisper.cpp
         executable: /bin/bash
-        creates: /home/llm/whisper.cpp/build-cuda/bin/whisper-server
-      environment:
-        PATH: "/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-        CUDACXX: /usr/local/cuda/bin/nvcc
+        creates: /home/llm/whisper.cpp/build-cpu/bin/whisper-server
       become: true
       become_user: llm
 
@@ -724,8 +751,8 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=whisper.cpp transcription server (STT {{ item.lang }}, CUDA GPU)
-          After=network-online.target mnt-models.mount nvidia-gpu-profile.service
+          Description=whisper.cpp transcription server (STT {{ item.lang }}, CPU)
+          After=network-online.target mnt-models.mount
           Wants=network-online.target
 
           [Service]
@@ -734,9 +761,7 @@
           Group=llm
           WorkingDirectory=/home/llm
           Environment=HOME=/home/llm
-          # Pin whisper to CUDA device 1 (the embedding model is tiny and shares
-          # this card); chat shards on device 0 stay clear.
-          Environment=CUDA_VISIBLE_DEVICES=1
+          # No GPU pin: the CPU-only build keeps the cards free for the LLMs.
           # -l is pinned, not auto: large-v3-turbo's language auto-detect
           # misfires German clips to English, and Open WebUI never sends a
           # per-request language field, so this flag is the only lever.
@@ -744,7 +769,7 @@
           # (default "."), and without it the unit's CWD is / (not writable by
           # llm) so the temp file is never created and ffmpeg fails with
           # "No such file or directory" -> HTTP 500 FFmpeg conversion failed.
-          ExecStart=/home/llm/whisper.cpp/build-cuda/bin/whisper-server -m /mnt/models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port {{ item.port }} --convert --tmp-dir /tmp -l {{ item.lang }} --request-path /v1/audio --inference-path /transcriptions
+          ExecStart=/home/llm/whisper.cpp/build-cpu/bin/whisper-server -m /mnt/models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port {{ item.port }} --convert --tmp-dir /tmp -l {{ item.lang }} --request-path /v1/audio --inference-path /transcriptions
           Restart=on-failure
           RestartSec=10
 
@@ -766,31 +791,17 @@
       become: true
       become_user: llm
 
-    - name: Install Kokoro-FastAPI dependencies (torch excluded)
+    - name: Install Kokoro-FastAPI dependencies (CPU torch)
       ansible.builtin.command:
-        cmd: /home/llm/.local/bin/uv sync --extra cpu --no-install-package torch
+        cmd: /home/llm/.local/bin/uv sync --extra cpu
       args:
         chdir: /home/llm/kokoro-fastapi
       become: true
       become_user: llm
       # uv sync is idempotent and self-heals a half-installed .venv, so run it
       # every time instead of gating on `creates: .venv` (which would skip the
-      # sync when a previous run died partway through). torch is excluded
-      # because uv sync enforces the lock (CPU torch wheel) and would revert
-      # the CUDA build installed by the next task on every run.
-      changed_when: false
-
-    # CUDA PyTorch for RTX 3090 (sm_86), replacing the lock's CPU wheel. Kokoro
-    # only needs torch (no torchvision/torchaudio).
-    - name: Install CUDA PyTorch into the Kokoro venv
-      ansible.builtin.command:
-        cmd: >-
-          /home/llm/.local/bin/uv pip install
-          --python /home/llm/kokoro-fastapi/.venv/bin/python
-          --index-url {{ torch_cuda_index }}
-          "torch=={{ torch_cuda_version }}"
-      become: true
-      become_user: llm
+      # sync when a previous run died partway through). The `cpu` extra pins
+      # the CPU torch wheel from the lock, which is what TTS runs on now.
       changed_when: false
 
     - name: Download Kokoro models and voices
@@ -811,8 +822,8 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Kokoro TTS (OpenAI-compatible /v1/audio/speech, CUDA GPU)
-          After=network-online.target nvidia-gpu-profile.service
+          Description=Kokoro TTS (OpenAI-compatible /v1/audio/speech, CPU)
+          After=network-online.target
           Wants=network-online.target
 
           [Service]
@@ -826,10 +837,8 @@
           # api/src/models/v1_0, the voices are committed in api/src/voices/v1_0.
           Environment=MODEL_DIR=/home/llm/kokoro-fastapi/api/src/models
           Environment=VOICES_DIR=/home/llm/kokoro-fastapi/api/src/voices/v1_0
-          # Kokoro picks "cuda" when USE_GPU is true and has no index setting,
-          # so the card is chosen by restricting CUDA device visibility.
-          Environment=USE_GPU=true
-          Environment=CUDA_VISIBLE_DEVICES={{ kokoro_gpu }}
+          # TTS is CPU-only: keep the GPUs for the chat servers.
+          Environment=USE_GPU=false
           ExecStart=/home/llm/kokoro-fastapi/.venv/bin/uvicorn api.src.main:app --host 0.0.0.0 --port 8086
           Restart=on-failure
           RestartSec=10
@@ -854,26 +863,15 @@
       become: true
       become_user: llm
 
-    - name: Install German Kokoro-FastAPI dependencies (torch excluded)
+    - name: Install German Kokoro-FastAPI dependencies (CPU torch)
       ansible.builtin.command:
-        cmd: /home/llm/.local/bin/uv sync --extra cpu --no-install-package torch
+        cmd: /home/llm/.local/bin/uv sync --extra cpu
       args:
         chdir: "{{ kokoro_de_dir }}"
       become: true
       become_user: llm
-      # Same as the English instance: uv sync self-heals a half-built venv, and
-      # torch is excluded so the next task's CUDA wheel is not reverted.
-      changed_when: false
-
-    - name: Install CUDA PyTorch into the German Kokoro venv
-      ansible.builtin.command:
-        cmd: >-
-          /home/llm/.local/bin/uv pip install
-          --python {{ kokoro_de_dir }}/.venv/bin/python
-          --index-url {{ torch_cuda_index }}
-          "torch=={{ torch_cuda_version }}"
-      become: true
-      become_user: llm
+      # Same as the English instance: uv sync self-heals a half-built venv and
+      # installs the lock's CPU torch wheel.
       changed_when: false
 
     # German G2P needs misaki[de] (DEG2P -> phonemizer-fork + espeakng-loader);
@@ -881,7 +879,7 @@
     # REPLACE the stock packages uv sync just installed. misaki goes first (it
     # pulls the [de] extras); kokoro goes in --no-deps so it does NOT
     # re-resolve its declared misaki[en]/torch deps back to the PyPI stock/CPU
-    # builds. The CUDA torch from the previous task satisfies kokoro's torch.
+    # builds. The CPU torch from `uv sync --extra cpu` satisfies kokoro's torch.
     - name: Install the German misaki[de] fork
       ansible.builtin.command:
         cmd: >-
@@ -971,8 +969,8 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Kokoro TTS German - {{ item.name }} (OpenAI-compatible /v1/audio/speech, CUDA GPU)
-          After=network-online.target nvidia-gpu-profile.service
+          Description=Kokoro TTS German - {{ item.name }} (OpenAI-compatible /v1/audio/speech, CPU)
+          After=network-online.target
           Wants=network-online.target
 
           [Service]
@@ -988,8 +986,8 @@
           # and DEFAULT_VOICE_CODE pins the pipeline to lang_code 'd' regardless.
           Environment=DEFAULT_VOICE={{ item.voice }}
           Environment=DEFAULT_VOICE_CODE=d
-          Environment=USE_GPU=true
-          Environment=CUDA_VISIBLE_DEVICES={{ kokoro_gpu }}
+          # TTS is CPU-only: keep the GPUs for the chat servers.
+          Environment=USE_GPU=false
           ExecStart={{ kokoro_de_dir }}/.venv/bin/uvicorn api.src.main:app --host 0.0.0.0 --port {{ item.port }}
           Restart=on-failure
           RestartSec=10
