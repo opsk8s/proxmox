@@ -18,10 +18,10 @@
     embed_threads: 8
 
     # NVIDIA/CUDA stack pins — verify these are current before applying.
-    nvidia_driver: "nvidia-driver-580-open"
-    nvidia_utils: "nvidia-utils-580"
+    nvidia_driver: "nvidia-driver-620-open"
+    nvidia_utils: "nvidia-utils-620"
     # ubuntu2604's NVIDIA repo has no 13.0 build; its oldest is 13.3.
-    cuda_toolkit: "cuda-toolkit-13-3"
+    cuda_toolkit: "cuda-toolkit-13-5"
     cuda_keyring_url: "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/cuda-keyring_1.1-1_all.deb"
     embed_port: 8005
     embed_alias: Qwen3-Embedding-0.6B
