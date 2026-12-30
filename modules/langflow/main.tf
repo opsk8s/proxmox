@@ -20,6 +20,7 @@ resource "proxmox_virtual_environment_vm" "langflow_vm" {
   vm_id           = 108
   tags            = ["ubuntu", "langflow", "ai"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true

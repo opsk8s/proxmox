@@ -36,6 +36,7 @@ resource "proxmox_virtual_environment_vm" "elk_vm" {
   vm_id           = 201
   tags            = ["elk", "opensearch", "dashboards"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true

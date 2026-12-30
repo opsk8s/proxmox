@@ -27,6 +27,7 @@ resource "proxmox_virtual_environment_vm" "nginx_vm" {
   vm_id           = 202
   tags            = ["nginx", "proxy"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true

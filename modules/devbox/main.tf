@@ -17,6 +17,7 @@ resource "proxmox_virtual_environment_vm" "devbox_vm" {
   vm_id           = 109
   tags            = ["ubuntu", "devbox", "dev"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true
@@ -64,6 +65,10 @@ resource "proxmox_virtual_environment_vm" "devbox_vm" {
   }
 
   keyboard_layout = var.keyboard_layout
+
+  startup {
+    order = 2
+  }
 
   depends_on = [
     proxmox_virtual_environment_file.devbox_config,

@@ -27,6 +27,7 @@ resource "proxmox_virtual_environment_vm" "monitoring_vm" {
   vm_id           = 200
   tags            = ["monitoring", "prometheus", "grafana"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true

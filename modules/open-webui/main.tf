@@ -20,6 +20,7 @@ resource "proxmox_virtual_environment_vm" "openwebui_vm" {
   vm_id           = 103
   tags            = ["ubuntu", "webui", "llm"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true
@@ -65,6 +66,10 @@ resource "proxmox_virtual_environment_vm" "openwebui_vm" {
     bridge = "vmbr0"
   }
   keyboard_layout = var.keyboard_layout
+
+  startup {
+    order = 7
+  }
 
   depends_on = [
     proxmox_virtual_environment_file.openwebui_config

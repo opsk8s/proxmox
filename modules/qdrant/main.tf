@@ -20,6 +20,7 @@ resource "proxmox_virtual_environment_vm" "qdrant_vm" {
   vm_id           = 107
   tags            = ["ubuntu", "qdrant"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true
@@ -67,6 +68,10 @@ resource "proxmox_virtual_environment_vm" "qdrant_vm" {
   }
 
   keyboard_layout = var.keyboard_layout
+
+  startup {
+    order = 3
+  }
 
   depends_on = [
     proxmox_virtual_environment_file.qdrant_config

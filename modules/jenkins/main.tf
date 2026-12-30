@@ -22,6 +22,7 @@ resource "proxmox_virtual_environment_vm" "jenkins_vm" {
   vm_id           = 101
   tags            = ["ubuntu", "jenkins"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true
@@ -67,6 +68,10 @@ resource "proxmox_virtual_environment_vm" "jenkins_vm" {
     bridge = "vmbr0"
   }
   keyboard_layout = var.keyboard_layout
+
+  startup {
+    order = 2
+  }
 
   depends_on = [
     proxmox_virtual_environment_file.jenkins_config

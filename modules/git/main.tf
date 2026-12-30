@@ -20,6 +20,7 @@ resource "proxmox_virtual_environment_vm" "git_vm" {
   vm_id           = 106
   tags            = ["ubuntu", "git"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true
@@ -64,6 +65,10 @@ resource "proxmox_virtual_environment_vm" "git_vm" {
   }
 
   keyboard_layout = var.keyboard_layout
+
+  startup {
+    order = 2
+  }
 
   depends_on = [
     proxmox_virtual_environment_file.git_config

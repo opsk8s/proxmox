@@ -33,6 +33,7 @@ resource "proxmox_virtual_environment_vm" "dns_vm" {
   vm_id           = 220
   tags            = ["dns", "dnsmasq"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true

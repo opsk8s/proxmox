@@ -20,6 +20,7 @@ resource "proxmox_virtual_environment_vm" "llm_vm" {
   vm_id           = 100
   tags            = ["ubuntu", "llm", "cuda", "nvidia"]
   stop_on_destroy = true
+  on_boot         = true
 
   agent {
     enabled = true
@@ -98,6 +99,10 @@ resource "proxmox_virtual_environment_vm" "llm_vm" {
   }
 
   keyboard_layout = var.keyboard_layout
+
+  startup {
+    order = 2
+  }
 
   depends_on = [
     proxmox_virtual_environment_file.llm_config
