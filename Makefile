@@ -30,10 +30,13 @@ tfvar = $(shell grep -E '^$1[[:space:]]*=' $(TFVARS) | head -n1 | sed -E 's/^[^=
 #      vhost; langflow and open-webui fetch the LAN CA from it)
 #   -> langflow, open-webui
 #   -> monitoring (observes everything, so it goes last)
+#   -> exporters (scrape targets on every VM; idempotent, and last so a VM
+#      recreated by a stack change never comes back up unmonitored — this is
+#      exactly how the NVIDIA migration left every node_exporter missing)
 # Run as: make deploy-all  (do NOT pass -j: prerequisite order is not -j-safe).
 deploy-all: deploy-dns deploy-llm deploy-elk deploy-postgres deploy-git deploy-jenkins deploy-devbox \
 	deploy-taiga deploy-jenkins-agent deploy-qdrant deploy-nginx deploy-langflow \
-	deploy-open-webui deploy-monitoring
+	deploy-open-webui deploy-monitoring deploy-exporters
 
 deploy-llm:
 	$(ANSIBLE_PLAYBOOK) -i modules/llm/inventory.ini modules/llm/ansible.yml \

@@ -450,6 +450,34 @@
         mode: "0644"
       notify: restart grafana
 
+    # copy with a directory src only ever adds or overwrites, so a dashboard
+    # renamed or dropped in git (amd-gpu.json -> nvidia-gpu.json) would sit in
+    # /var/lib/grafana/dashboards forever and keep rendering in the UI against
+    # metrics that no longer exist. Prune whatever the repo does not carry.
+    # wantlist=True is load-bearing: fileglob returns a comma-joined STRING by
+    # default, and mapping over a string yields its characters — every
+    # baseline would then miss the list and the prune would delete all of them.
+    - name: List the dashboards this repo carries
+      ansible.builtin.set_fact:
+        repo_dashboards: "{{ lookup('fileglob', playbook_dir ~ '/dashboards/*.json', wantlist=True) | map('basename') | list }}"
+
+    - name: Find the dashboards deployed on this VM
+      ansible.builtin.find:
+        paths: /var/lib/grafana/dashboards
+        patterns: "*.json"
+        file_type: file
+      register: deployed_dashboards
+
+    - name: Remove dashboards no longer in the repo
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ deployed_dashboards.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      when: item.path | basename not in repo_dashboards
+      notify: restart grafana
+
     - name: Set Grafana admin password
       ansible.builtin.shell: |
         cd /usr/share/grafana && /usr/sbin/runuser -u grafana -- grafana cli --homepath /usr/share/grafana admin reset-admin-password {{ grafana_admin_password }}

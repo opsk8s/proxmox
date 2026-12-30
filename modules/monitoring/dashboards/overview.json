@@ -33,7 +33,7 @@
         "defaults": {
           "unit": "short",
           "min": null,
-          "max": 5,
+          "max": 13,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -43,11 +43,11 @@
               },
               {
                 "color": "yellow",
-                "value": 4
+                "value": 10
               },
               {
                 "color": "green",
-                "value": 5
+                "value": 13
               }
             ]
           }
@@ -167,7 +167,7 @@
       },
       "targets": [
         {
-          "expr": "avg(amdgpu_gpu_utilization_percent)",
+          "expr": "avg(nvidia_gpu_utilization_percent)",
           "refId": "A"
         }
       ]
@@ -402,7 +402,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "GPU utilization per card",
+      "title": "GPU utilization per GPU",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -432,8 +432,8 @@
       },
       "targets": [
         {
-          "expr": "amdgpu_gpu_utilization_percent",
-          "legendFormat": "GPU {{card}}",
+          "expr": "nvidia_gpu_utilization_percent",
+          "legendFormat": "GPU {{gpu}}",
           "refId": "A"
         }
       ]
@@ -441,7 +441,7 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "GPU VRAM per card",
+      "title": "GPU VRAM per GPU",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -471,8 +471,8 @@
       },
       "targets": [
         {
-          "expr": "amdgpu_memory_used_bytes",
-          "legendFormat": "GPU {{card}}",
+          "expr": "nvidia_memory_used_bytes",
+          "legendFormat": "GPU {{gpu}}",
           "refId": "A"
         }
       ]

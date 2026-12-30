@@ -49,7 +49,7 @@ Client → `*.lan` (dnsmasq, 24 static records) → nginx :443 (10-year local CA
 ### Metrics
 
 - node_exporter 1.12.1 on all 9 app VMs (as `nobody`, :9100)
-- `gpu-metrics.py` on LLM VM (15 s systemd timer, amdgpu sysfs → textfile)
+- `gpu-metrics.py` on LLM VM (15 s systemd timer, `nvidia-smi` → textfile: util, VRAM, temp, power, clocks, PCIe, NVLink)
 - `unbound-metrics.py` on dns VM (15 s timer, `unbound-control` unix socket)
 - postgres_exporter 0.20.1 (:9187), Jenkins prometheus plugin (:8080/prometheus/)
 - blackbox probes from monitoring VM: open-webui:8080, elk:9200+5601, nginx:80, taiga:8080 (front/static — was 9000, a dead port, fixed 2026-09-09), plus UDP dns probe of dnsmasq :53
@@ -58,7 +58,7 @@ Client → `*.lan` (dnsmasq, 24 static records) → nginx :443 (10-year local CA
 ## 3. Deployment — two parallel paths
 
 1. **Terraform:** `terraform apply` creates/updates VMs, then runs each module's playbook via `action "ansible_playbook_run"` (`on_failure = halt`). Ordering: every module `depends_on` dns; taiga additionally depends on postgres.
-2. **Makefile:** `deploy-all` runs the same playbooks in a fixed order (dns → elk → postgres → taiga → llm → jenkins → jenkins-agent → open-webui → nginx → monitoring), pulling values from `proxmox.tfvars` via a `tfvar` grep function. `deploy-exporters` loops 9 hosts running `exporters.yml` per host (not part of `deploy-all` in the current working tree).
+2. **Makefile:** `deploy-all` runs the same playbooks in a fixed order (dns → elk → postgres → taiga → llm → jenkins → jenkins-agent → open-webui → nginx → monitoring → exporters), pulling values from `proxmox.tfvars` via a `tfvar` grep function. `deploy-exporters` loops 13 hosts running `exporters.yml` per host; it is the last step of `deploy-all` so a VM recreated by a stack change never comes back up unmonitored.
 
 Playbooks double as the **update mechanism** — notably taiga: re-clone pinned tags (back 6.10.2 / protected 6.10.1 / events 6.10.0 / front-dist 6.10.3), reinstall deps, restart all 5 services on every run.
 
