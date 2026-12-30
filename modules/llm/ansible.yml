@@ -118,6 +118,12 @@
           - "{{ nvidia_driver }}"
           - "{{ nvidia_utils }}"
           - "{{ cuda_toolkit }}"
+          # NCCL: the two RTX 3090s are NVLink-linked (NV4), so multi-GPU
+          # collectives ride the bridge. libnccl-dev provides nccl.h + the
+          # libnccl.so symlink that llama.cpp's FindNCCL.cmake needs at
+          # build time; libnccl2 is the runtime the servers link against.
+          - libnccl2
+          - libnccl-dev
           - build-essential
           - ccache
           - cmake
