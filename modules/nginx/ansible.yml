@@ -7,8 +7,7 @@
 #   app.jenkins.lan                    -> jenkins:8080
 #   app.open-webui.lan                 -> open-webui:8080
 #   app.langflow.lan                   -> langflow:7860 (visual agent/flow builder)
-#   ui-agent.llm.lan                   -> llm:8001
-#   code-swarm-agent.llm.lan           -> llm:8002
+#   code-assistent.llm.lan             -> llm:8001
 #   deepseek.llm.lan                   -> api.deepseek.com (TLS upstream, body capture)
 #   app.taiga.lan                      -> taiga:8000/8003/8080/8888 (per-location)
 #
@@ -83,8 +82,7 @@
       - app.jenkins.lan
       - app.open-webui.lan
       - app.langflow.lan
-      - ui-agent.llm.lan
-      - code-swarm-agent.llm.lan
+      - code-assistent.llm.lan
       - stt.llm.lan
       - stt-de.llm.lan
       - tts.llm.lan
@@ -447,14 +445,14 @@
           }
       }
 
-    # LLM agents: one llama-server per GPU, each behind its own .lan name —
-    # clients pick the agent explicitly, there is no round-robin pool.
-    # Buffering is off so SSE token streams are flushed to the client as
-    # they arrive.
-    ui_agent_llm_vhost: |
+    # LLM chat agent: the single llama.cpp chat shard (8001) behind its own
+    # .lan name. There is no round-robin pool and no second/third shard —
+    # 8002-8004 were never deployed. Buffering is off so SSE token streams
+    # are flushed to the client as they arrive.
+    code_assistent_llm_vhost: |
       server {
           listen 443 ssl;
-          server_name ui-agent.llm.lan;
+          server_name code-assistent.llm.lan;
           # nginx default is 1M: agentic clients (multi-turn context, vision
           # images, tool payloads) outgrow it fast. Same 100M as app-taiga.
           # 2026-09-08 saw "client intended to send too large body" 413s at
@@ -494,93 +492,6 @@
               # phase-switched (access/body_filter/log) and pcall-guarded so
               # a capture failure never breaks the proxy. Correlate with
               # nginx-access-* analytics via request_id.
-              access_by_lua_file      /etc/nginx/lua/body-capture.lua;
-              body_filter_by_lua_file /etc/nginx/lua/body-capture.lua;
-              log_by_lua_file         /etc/nginx/lua/body-capture.lua;
-          }
-      }
-
-    code_swarm_agent_llm_vhost: |
-      server {
-          listen 443 ssl;
-          server_name code-swarm-agent.llm.lan;
-          client_max_body_size 100M;
-
-          location / {
-              proxy_pass http://{{ llm_ip }}:8002;
-              proxy_http_version 1.1;
-              proxy_set_header Host $host;
-              proxy_set_header X-Real-IP $remote_addr;
-              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $scheme;
-              proxy_set_header Upgrade $http_upgrade;
-              proxy_set_header Connection $connection_upgrade;
-              proxy_set_header X-Request-Id $request_id;
-              add_header Strict-Transport-Security "max-age=31536000" always;
-              add_header X-Request-Id $request_id always;
-              add_header X-Upstream $upstream_addr always;
-              proxy_buffering off;
-              proxy_read_timeout 3600s;
-              proxy_send_timeout 3600s;
-
-              access_by_lua_file      /etc/nginx/lua/body-capture.lua;
-              body_filter_by_lua_file /etc/nginx/lua/body-capture.lua;
-              log_by_lua_file         /etc/nginx/lua/body-capture.lua;
-          }
-      }
-
-    code_smith_agent_llm_vhost: |
-      server {
-          listen 443 ssl;
-          server_name code-smith-agent.llm.lan;
-          client_max_body_size 100M;
-
-          location / {
-              proxy_pass http://{{ llm_ip }}:8003;
-              proxy_http_version 1.1;
-              proxy_set_header Host $host;
-              proxy_set_header X-Real-IP $remote_addr;
-              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $scheme;
-              proxy_set_header Upgrade $http_upgrade;
-              proxy_set_header Connection $connection_upgrade;
-              proxy_set_header X-Request-Id $request_id;
-              add_header Strict-Transport-Security "max-age=31536000" always;
-              add_header X-Request-Id $request_id always;
-              add_header X-Upstream $upstream_addr always;
-              proxy_buffering off;
-              proxy_read_timeout 3600s;
-              proxy_send_timeout 3600s;
-
-              access_by_lua_file      /etc/nginx/lua/body-capture.lua;
-              body_filter_by_lua_file /etc/nginx/lua/body-capture.lua;
-              log_by_lua_file         /etc/nginx/lua/body-capture.lua;
-          }
-      }
-
-    code_assistent_llm_vhost: |
-      server {
-          listen 443 ssl;
-          server_name code-assistent.llm.lan;
-          client_max_body_size 100M;
-
-          location / {
-              proxy_pass http://{{ llm_ip }}:8004;
-              proxy_http_version 1.1;
-              proxy_set_header Host $host;
-              proxy_set_header X-Real-IP $remote_addr;
-              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-              proxy_set_header X-Forwarded-Proto $scheme;
-              proxy_set_header Upgrade $http_upgrade;
-              proxy_set_header Connection $connection_upgrade;
-              proxy_set_header X-Request-Id $request_id;
-              add_header Strict-Transport-Security "max-age=31536000" always;
-              add_header X-Request-Id $request_id always;
-              add_header X-Upstream $upstream_addr always;
-              proxy_buffering off;
-              proxy_read_timeout 3600s;
-              proxy_send_timeout 3600s;
-
               access_by_lua_file      /etc/nginx/lua/body-capture.lua;
               body_filter_by_lua_file /etc/nginx/lua/body-capture.lua;
               log_by_lua_file         /etc/nginx/lua/body-capture.lua;
@@ -1067,9 +978,6 @@
         - { file: "app-jenkins.conf", content: "{{ jenkins_vhost }}" }
         - { file: "app-open-webui.conf", content: "{{ open_webui_vhost }}" }
         - { file: "app-langflow.conf", content: "{{ langflow_vhost }}" }
-        - { file: "ui-agent-llm.conf", content: "{{ ui_agent_llm_vhost }}" }
-        - { file: "code-swarm-agent-llm.conf", content: "{{ code_swarm_agent_llm_vhost }}" }
-        - { file: "code-smith-agent-llm.conf", content: "{{ code_smith_agent_llm_vhost }}" }
         - { file: "code-assistent-llm.conf", content: "{{ code_assistent_llm_vhost }}" }
         - { file: "stt-llm.conf", content: "{{ stt_vhost }}" }
         - { file: "stt-de-llm.conf", content: "{{ stt_de_vhost }}" }
@@ -1097,9 +1005,6 @@
         - app-jenkins.conf
         - app-open-webui.conf
         - app-langflow.conf
-        - ui-agent-llm.conf
-        - code-swarm-agent-llm.conf
-        - code-smith-agent-llm.conf
         - code-assistent-llm.conf
         - stt-llm.conf
         - stt-de-llm.conf
@@ -1124,6 +1029,23 @@
       loop:
         - /etc/nginx/sites-enabled/app-llm.conf
         - /etc/nginx/sites-available/app-llm.conf
+      notify: restart nginx
+
+    # The per-agent vhosts for 8002-8004 and the pre-rename ui-agent.llm.lan
+    # are gone (only code-assistent.llm.lan -> 8001 remains). Remove any conf
+    # files left on the VM by earlier runs so they stop being served (one-shot
+    # cleanup, idempotent).
+    - name: Remove the retired per-agent vhost confs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/nginx/sites-enabled/ui-agent-llm.conf
+        - /etc/nginx/sites-available/ui-agent-llm.conf
+        - /etc/nginx/sites-enabled/code-swarm-agent-llm.conf
+        - /etc/nginx/sites-available/code-swarm-agent-llm.conf
+        - /etc/nginx/sites-enabled/code-smith-agent-llm.conf
+        - /etc/nginx/sites-available/code-smith-agent-llm.conf
       notify: restart nginx
 
     # The distro nginx.conf also declares `access_log /var/log/nginx/access.log;`
@@ -1264,7 +1186,7 @@
     - name: Verify body capture records a JSON POST through an LLM agent vhost
       ansible.builtin.shell: |
         set -euo pipefail
-        curl -sk -o /dev/null -X POST -H 'Host: ui-agent.llm.lan' \
+        curl -sk -o /dev/null -X POST -H 'Host: code-assistent.llm.lan' \
           -H 'Content-Type: application/json' \
           --data '{"capture_probe":true}' \
           https://127.0.0.1/health

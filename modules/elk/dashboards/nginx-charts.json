@@ -44,10 +44,10 @@
   {
     "viz_id": "nginx-request-rate-instance",
     "title": "Requests per LLM instance",
-    "description": "requests to the LLM agent vhosts (ui-agent / code-swarm-agent / code-smith-agent.llm.lan) per upstream instance (upstream_addr ip:port)",
+    "description": "requests to the LLM agent vhost (code-assistent.llm.lan) per upstream instance (upstream_addr ip:port)",
     "chart": "area",
     "filters": [
-      { "raw": "host.keyword:ui-agent.llm.lan OR host.keyword:code-swarm-agent.llm.lan OR host.keyword:code-smith-agent.llm.lan" }
+      { "raw": "host.keyword:code-assistent.llm.lan" }
     ],
     "splits": [
       { "field": "upstream_addr.keyword" }
@@ -62,7 +62,7 @@
     "description": "avg/max nginx request_time per upstream instance serving the LLM agent vhosts",
     "chart": "line",
     "filters": [
-      { "raw": "host.keyword:ui-agent.llm.lan OR host.keyword:code-swarm-agent.llm.lan OR host.keyword:code-smith-agent.llm.lan" }
+      { "raw": "host.keyword:code-assistent.llm.lan" }
     ],
     "splits": [
       { "field": "upstream_addr.keyword" }

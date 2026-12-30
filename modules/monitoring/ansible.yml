@@ -60,11 +60,11 @@
             - targets: ["{{ devbox_ip }}:9100"]
               labels: {instance_name: "devbox"}
 
-        # llama.cpp servers: native /metrics endpoint (one per GPU, plus the
-        # dedicated embedding instance on 8005)
+        # llama.cpp servers: native /metrics endpoint (the chat shard on 8001,
+        # plus the dedicated embedding instance on 8005)
         - job_name: llama
           static_configs:
-            - targets: ["{{ llm_ip }}:8001", "{{ llm_ip }}:8002", "{{ llm_ip }}:8003", "{{ llm_ip }}:8005"]
+            - targets: ["{{ llm_ip }}:8001", "{{ llm_ip }}:8005"]
               labels: {instance_name: "llm-ubuntu"}
 
         - job_name: postgres

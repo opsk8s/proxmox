@@ -4,10 +4,10 @@
   become: true
   gather_facts: false
   vars:
-    # NOTE: 2x RTX 3090 (24GB each). GPU 0 runs the chat server on 8001,
-    # GPU 1 the chat server on 8002. The embedding server, STT (whisper.cpp)
-    # and TTS (Kokoro) run on CPU, so they never compete with the LLMs for
-    # VRAM.
+    # NOTE: 2x RTX 3090 (24GB each). Both run the single chat server on 8001
+    # (tensor-split 50,50); there is no second/third shard. The embedding
+    # server, STT (whisper.cpp) and TTS (Kokoro) run on CPU, so they never
+    # compete with the LLM for VRAM.
     # Dedicated embedding server for RAG (Open WebUI -> Qdrant). It is a
     # separate instance because --embedding RESTRICTS a llama-server to the
     # embedding use case, so it cannot be folded into the 8001 chat server. --pooling is deliberately left unset: the GGUF carries

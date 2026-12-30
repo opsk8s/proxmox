@@ -11,13 +11,12 @@
     uv_bin: /home/openwebui/.local/bin/uv
     webui_port: 8080
     # webui_ip / llm_ip: terraform passes them via extra_vars (proxmox.tfvars)
-    # OpenAI-compatible endpoint: the ui-agent llama-server (GPU0) of the
-    # LLM VM, reached through the per-agent gateway vhost. There is no
-    # round-robin pool — each llama.cpp server (8001-8003, one per GPU, see
-    # modules/llm/ansible.yml) sits behind its own .lan name.
+    # OpenAI-compatible endpoint: the llama.cpp chat shard (8001) of the LLM
+    # VM, reached through the gateway vhost. There is no round-robin pool —
+    # the single chat server sits behind code-assistent.llm.lan.
     # https: the gateway serves .lan names over TLS (modules/nginx LAN CA)
     # and the browser blocks the http endpoint from an https page.
-    llm_api_base_url: "https://ui-agent.llm.lan/v1"
+    llm_api_base_url: "https://code-assistent.llm.lan/v1"
     # RAG wiring: documents are embedded by the dedicated llama.cpp embedding
     # server on the LLM VM (embed.llm.lan -> :8005, --embedding mode) and the
     # vectors are stored in the qdrant VM. RAG_EMBEDDING_MODEL must match the
