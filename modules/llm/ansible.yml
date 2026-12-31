@@ -49,6 +49,25 @@
     whisper_instances:
       - { name: "",    port: 8085, lang: en }
       - { name: "-de", port: 8089, lang: de }
+
+    # Docling document-extraction server (:5001) — the engine behind Open
+    # WebUI's "Docling" content extraction (Settings > Documents), which is
+    # what turns scanned/image PDFs into indexable text. Native uv venv +
+    # systemd like the Kokoro/whisper stacks; docling-serve needs >=3.11.
+    #
+    # CPU-only torch on purpose: both RTX 3090s run the chat and embedding
+    # servers, and PyPI's default Linux torch wheel is the CUDA build — it
+    # would pull several GB of nvidia-* libs and claim VRAM the LLM needs.
+    docling_dir: /home/llm/docling-serve
+    docling_venv: /home/llm/docling-serve/.venv
+    docling_port: 5001
+    torch_cpu_index: https://download.pytorch.org/whl/cpu
+    # docling-serve keeps its task list in each uvicorn worker's memory, so
+    # UVICORN_WORKERS must stay at 1 — parallelism comes from the local
+    # engine workers instead. 4 x 4 threads fits the 16-core VM alongside the
+    # CPU-bound whisper/Kokoro instances.
+    docling_engine_workers: 4
+    docling_omp_threads: 4
   tasks:
     - name: Wait for SSH (first boot)
       ansible.builtin.wait_for_connection:
@@ -1092,6 +1111,124 @@
       delay: 10
       changed_when: false
 
+    # ===== Docling document-extraction server (:5001) =====
+    - name: Create the Docling virtualenv (CPython 3.11)
+      ansible.builtin.command:
+        cmd: /home/llm/.local/bin/uv venv --python 3.11 {{ docling_venv }}
+      args:
+        creates: "{{ docling_venv }}"
+      become: true
+      become_user: llm
+
+    # torch is checked and installed separately from docling-serve, and must
+    # land FIRST: docling-serve pulls docling-slim[standard], which declares
+    # torch>=2.2.2 — resolving that against PyPI would install the CUDA wheel
+    # over the CPU one. With the CPU build already in the venv the constraint
+    # is satisfied and the index is never consulted for torch.
+    - name: Check whether CPU torch is installed in the Docling venv
+      ansible.builtin.command:
+        cmd: >-
+          {{ docling_venv }}/bin/python -c 'import torch; print(torch.__version__)'
+      register: docling_torch
+      failed_when: false
+      changed_when: false
+      become: true
+      become_user: llm
+
+    - name: Install CPU-only torch into the Docling venv
+      ansible.builtin.command:
+        cmd: >-
+          /home/llm/.local/bin/uv pip install
+          --python {{ docling_venv }}/bin/python
+          torch torchvision
+          --index-url {{ torch_cpu_index }}
+      become: true
+      become_user: llm
+      when: docling_torch.rc != 0
+
+    - name: Check whether docling-serve is installed in the Docling venv
+      ansible.builtin.command:
+        cmd: >-
+          {{ docling_venv }}/bin/python -c 'import importlib.metadata as m;
+          print(m.version("docling-serve"))'
+      register: docling_installed
+      failed_when: false
+      changed_when: false
+      become: true
+      become_user: llm
+
+    # Install-only, no upgrade task: a re-resolve on every deploy would churn
+    # a multi-GB tree. Bump deliberately and re-run.
+    - name: Install docling-serve
+      ansible.builtin.command:
+        cmd: >-
+          /home/llm/.local/bin/uv pip install
+          --python {{ docling_venv }}/bin/python
+          docling-serve
+      become: true
+      become_user: llm
+      when: docling_installed.rc != 0
+
+    # Binds 0.0.0.0 because the only client is Open WebUI on the open-webui
+    # VM (vmid 103) — same LAN exposure as the whisper/Kokoro/Qdrant
+    # endpoints, no auth. Set DOCLING_SERVE_API_KEY here and
+    # DOCLING_API_KEY in Open WebUI if that ever stops being acceptable.
+    - name: Deploy docling-serve systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docling-serve.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Docling document-extraction server (Open WebUI content extraction, CPU)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          User=llm
+          Group=llm
+          WorkingDirectory={{ docling_dir }}
+          Environment=HOME=/home/llm
+          # DOCLING_SERVE_ARTIFACTS_PATH is deliberately unset. Pointing it at
+          # a directory puts docling-serve in "the weights must already be
+          # here" mode: it verifies the resolved OCR/layout checkpoints exist
+          # and exits at boot when any are missing, instead of fetching them.
+          # Left at its None default the weights land in the standard caches
+          # under HOME and the first run downloads what it needs.
+
+          # One uvicorn worker: the local orchestrator keeps its task list in
+          # each worker's memory, so a second worker loses tasks between
+          # requests ("Task result not found"). Parallelism goes through the
+          # engine workers below instead.
+          Environment=UVICORN_WORKERS=1
+          Environment=DOCLING_SERVE_ENG_LOC_NUM_WORKERS={{ docling_engine_workers }}
+          Environment=OMP_NUM_THREADS={{ docling_omp_threads }}
+          Environment=MKL_NUM_THREADS={{ docling_omp_threads }}
+          ExecStart={{ docling_venv }}/bin/docling-serve run --host 0.0.0.0 --port {{ docling_port }}
+          Restart=on-failure
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: restart docling-serve
+
+    - name: Enable and start docling-serve
+      ansible.builtin.systemd:
+        name: docling-serve
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    # Generous timeout: with no artifacts path pinned, the first start pulls
+    # the layout/table/OCR weights into the caches, which is minutes cold.
+    - name: Wait for the docling port to come up
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ docling_port }}"
+        timeout: 600
+
   handlers:
     - name: restart kokoro
       ansible.builtin.systemd:
@@ -1121,5 +1258,11 @@
     - name: restart llama-embed
       ansible.builtin.systemd:
         name: llama-embed
+        state: restarted
+        daemon_reload: true
+
+    - name: restart docling-serve
+      ansible.builtin.systemd:
+        name: docling-serve
         state: restarted
         daemon_reload: true

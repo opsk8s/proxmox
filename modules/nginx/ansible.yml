@@ -89,6 +89,7 @@
       - tts-de-martin.llm.lan
       - tts-de-victoria.llm.lan
       - embed.llm.lan
+      - docling.llm.lan
       - deepseek.llm.lan
       - app.taiga.lan
       - app.git.lan
@@ -271,10 +272,16 @@
           }
       }
 
+    # Open WebUI (:8080). No http-context default is set anywhere in this
+    # play, so without this directive nginx would fall back to its built-in
+    # 1M and reject document/chat uploads above that with a 413 before they
+    # ever reach the app.
     open_webui_vhost: |
       server {
           listen 443 ssl;
           server_name app.open-webui.lan;
+
+          client_max_body_size 20M;
 
           location / {
               proxy_pass http://{{ open_webui_ip }}:8080;
@@ -638,6 +645,37 @@
           }
       }
 
+    # Docling document-extraction server on the LLM VM (:5001) — the engine
+    # behind Open WebUI's Docling content extraction, which is what turns
+    # scanned PDFs into indexable text. Own .lan name so Open WebUI reaches it
+    # over the same trusted TLS as the other LLM-VM services. proxy_pass has
+    # no URI part, so /v1/... is forwarded unchanged.
+    docling_vhost: |
+      server {
+          listen 443 ssl;
+          server_name docling.llm.lan;
+          # scanned PDFs and office documents. docling-serve does not cap the
+          # upload itself (max_file_size defaults to unbounded), so the
+          # ceiling is ours — same 100M as the other LLM-VM vhosts.
+          client_max_body_size 100M;
+
+          location / {
+              proxy_pass http://{{ llm_ip }}:5001;
+              proxy_http_version 1.1;
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $scheme;
+              add_header Strict-Transport-Security "max-age=31536000" always;
+              # CPU OCR over a large scan can run for minutes on a synchronous
+              # convert. Open WebUI uses the async submit/poll flow, whose
+              # individual requests stay short — the ceiling is for the sync
+              # endpoint and for slow scans, not for the poll loop.
+              proxy_read_timeout 3600s;
+              proxy_send_timeout 3600s;
+          }
+      }
+
     # DeepSeek API proxied over the same trusted TLS and body capture as
     # the LLM agent vhosts. It is OpenAI-compatible, so the lua capture
     # parses
@@ -985,6 +1023,7 @@
         - { file: "tts-de-martin-llm.conf", content: "{{ tts_de_martin_vhost }}" }
         - { file: "tts-de-victoria-llm.conf", content: "{{ tts_de_victoria_vhost }}" }
         - { file: "embed-llm.conf", content: "{{ embed_vhost }}" }
+        - { file: "docling-llm.conf", content: "{{ docling_vhost }}" }
         - { file: "deepseek-llm.conf", content: "{{ deepseek_vhost }}" }
         - { file: "app-taiga.conf", content: "{{ taiga_vhost }}" }
         - { file: "app-git.conf", content: "{{ git_vhost }}" }
@@ -1012,6 +1051,7 @@
         - tts-de-martin-llm.conf
         - tts-de-victoria-llm.conf
         - embed-llm.conf
+        - docling-llm.conf
         - deepseek-llm.conf
         - app-taiga.conf
         - app-git.conf

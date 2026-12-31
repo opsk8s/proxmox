@@ -44,7 +44,7 @@ resource "proxmox_virtual_environment_vm" "llm_vm" {
 
     user_data_file_id = proxmox_virtual_environment_file.llm_config.id
   }
-  // 8 physical
+  // 16 physical
   cpu {
     sockets = 1
     cores   = var.cpu_cores

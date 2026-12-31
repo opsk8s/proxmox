@@ -199,14 +199,18 @@ variable "keyboard_layout" {
 }
 
 # --- VM sizing (CPU cores / dedicated memory in MB) ----------------------------
+# 16 cores / 128 GiB: the VM hosts the chat + embedding llama-server instances
+# (GPU) plus the CPU-bound stacks — whisper STT, Kokoro TTS and the docling
+# document-extraction server, whose OCR/layout pipeline is the heaviest CPU and
+# memory consumer of the three.
 variable "llm_cpu_cores" {
   type    = number
-  default = 8
+  default = 16
 }
 
 variable "llm_memory_mb" {
   type    = number
-  default = 65536
+  default = 131072
 }
 
 variable "jenkins_cpu_cores" {
