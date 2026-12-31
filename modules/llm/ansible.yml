@@ -1169,6 +1169,36 @@
       become_user: llm
       when: docling_installed.rc != 0
 
+    # RapidOCR's PyTorch backend cannot load its PP-OCRv6 checkpoint on
+    # torch >= 2.16: torch.load now defaults to weights_only=True and the
+    # checkpoint is in the legacy (pre-1.6) pickle format, so every scanned
+    # page dies with "Cannot use ``weights_only=True`` with a checkpoint that
+    # is not in the zipfile format". docling-slim[standard] only pulls
+    # feat-ocr-rapidocr (the torch backend); onnxruntime is what selects
+    # RapidOCR's ONNX Runtime backend instead, which is docling's documented
+    # fix. Without it the service starts and converts text-layer documents
+    # fine — only OCR fails, so nothing else in this play would notice.
+    - name: Check whether onnxruntime is installed in the Docling venv
+      ansible.builtin.command:
+        cmd: >-
+          {{ docling_venv }}/bin/python -c 'import onnxruntime;
+          print(onnxruntime.__version__)'
+      register: docling_onnx
+      failed_when: false
+      changed_when: false
+      become: true
+      become_user: llm
+
+    - name: Install onnxruntime (RapidOCR's working OCR backend)
+      ansible.builtin.command:
+        cmd: >-
+          /home/llm/.local/bin/uv pip install
+          --python {{ docling_venv }}/bin/python
+          "onnxruntime>=1.7.0,<2.0.0"
+      become: true
+      become_user: llm
+      when: docling_onnx.rc != 0
+
     # Binds 0.0.0.0 because the only client is Open WebUI on the open-webui
     # VM (vmid 103) — same LAN exposure as the whisper/Kokoro/Qdrant
     # endpoints, no auth. Set DOCLING_SERVE_API_KEY here and
